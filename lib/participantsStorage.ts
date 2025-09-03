@@ -1,4 +1,4 @@
-export type Participant = { id: string; name: string; initiative?: number; initiativeModifier?: number };
+export type Participant = { id: string; name: string; initiative?: number; initiativeModifier?: number; factionId?: string };
 
 const STORAGE_KEY = 'initiative.participants';
 
@@ -24,7 +24,8 @@ export function loadParticipants(): Participant[] {
         p.initiative == null || (typeof p.initiative === 'number' && Number.isFinite(p.initiative));
       const okModifier =
         p.initiativeModifier == null || (typeof p.initiativeModifier === 'number' && Number.isFinite(p.initiativeModifier));
-      return okInitiative && okModifier;
+      const okFaction = p.factionId == null || typeof p.factionId === 'string';
+      return okInitiative && okModifier && okFaction;
     });
   } catch {
     return [];

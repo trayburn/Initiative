@@ -1,15 +1,42 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View, Keyboard } from 'react-native';
+import { Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View, Keyboard, ScrollView } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import DraggableFlatList, { RenderItemParams } from 'react-native-draggable-flatlist';
 import { loadParticipants, saveParticipants, type Participant } from '@/lib/participantsStorage';
 import { Ionicons } from '@expo/vector-icons';
+import { loadFactions, type Faction } from '@/lib/factionsStorage';
+import { useRouter, Link } from 'expo-router';
+
+// Color helpers for contrast-aware text on faction backgrounds
+function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
+  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(hex);
+  if (!m) return null;
+  return { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) };
+}
+
+function getReadableTextColor(bgHex: string): string {
+  const rgb = hexToRgb(bgHex);
+  if (!rgb) return '#E5E7EB';
+  // Relative luminance approximation on 0..1
+  const lum = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
+  // If background is light, use dark text; else light text
+  return lum > 0.6 ? '#0b1222' : '#E5E7EB';
+}
+
+function rgbaFromHexText(textHex: string, alpha: number): string {
+  const rgb = hexToRgb(textHex);
+  if (!rgb) return `rgba(229, 231, 235, ${alpha})`; // fallback from #E5E7EB
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
+}
 
 export default function InitiativeScreen() {
+  const router = useRouter();
   const [participants, setParticipants] = useState<Participant[]>([]);
+  const [factions, setFactions] = useState<Faction[]>([]);
   const [isModalOpen, setModalOpen] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [initiativeInput, setInitiativeInput] = useState(''); // stores Initiative Modifier when adding
+  const [selectedFactionId, setSelectedFactionId] = useState<string | null>(null);
   const [menuForId, setMenuForId] = useState<string | null>(null);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [confirmDeleteAllOpen, setConfirmDeleteAllOpen] = useState(false);
@@ -17,6 +44,7 @@ export default function InitiativeScreen() {
   const [editId, setEditId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editInitiative, setEditInitiative] = useState('');
+  const [editFactionId, setEditFactionId] = useState<string | null>(null);
   const [rollOpen, setRollOpen] = useState(false);
   const [rollInputs, setRollInputs] = useState<Record<string, string>>({});
   const rollRefs = useRef<Array<TextInput | null>>([]);
@@ -34,6 +62,7 @@ export default function InitiativeScreen() {
     if (stored.length > 0) {
       setParticipants(stored);
     }
+    setFactions(loadFactions());
   }, []);
 
   const addParticipant = useCallback(() => {
@@ -43,7 +72,12 @@ export default function InitiativeScreen() {
     const hasValue = Number.isFinite(parsed);
     setParticipants((prev) => {
       const next = [
-        { id: Math.random().toString(36).slice(2), name, initiativeModifier: hasValue ? parsed : undefined },
+        {
+          id: Math.random().toString(36).slice(2),
+          name,
+          initiativeModifier: hasValue ? parsed : undefined,
+          factionId: selectedFactionId ?? undefined,
+        },
         ...prev,
       ];
       saveParticipants(next);
@@ -51,8 +85,9 @@ export default function InitiativeScreen() {
     });
     setNameInput('');
     setInitiativeInput('');
+    setSelectedFactionId(null);
     setModalOpen(false);
-  }, [nameInput, initiativeInput]);
+  }, [nameInput, initiativeInput, selectedFactionId]);
 
   const openEditParticipant = useCallback((id: string) => {
     const p = participants.find((x) => x.id === id);
@@ -60,6 +95,7 @@ export default function InitiativeScreen() {
     setEditId(id);
     setEditName(p.name);
     setEditInitiative(p.initiativeModifier != null ? String(p.initiativeModifier) : '');
+    setEditFactionId(p.factionId ?? null);
     setMenuForId(null);
     setEditOpen(true);
   }, [participants]);
@@ -72,14 +108,16 @@ export default function InitiativeScreen() {
     const hasValue = Number.isFinite(parsed);
     setParticipants((prev) => {
       const next = prev.map((p) =>
-        p.id === editId ? { ...p, name, initiativeModifier: hasValue ? parsed : undefined } : p
+        p.id === editId
+          ? { ...p, name, initiativeModifier: hasValue ? parsed : undefined, factionId: editFactionId ?? undefined }
+          : p
       );
       saveParticipants(next);
       return next;
     });
     setEditOpen(false);
     setEditId(null);
-  }, [editId, editName, editInitiative]);
+  }, [editId, editName, editInitiative, editFactionId]);
 
   const deleteById = useCallback((id: string) => {
     setParticipants((prev) => {
@@ -139,35 +177,43 @@ export default function InitiativeScreen() {
   ), []);
 
   const renderItem = useCallback(
-    ({ item, drag, isActive }: RenderItemParams<Participant>) => (
-      <Swipeable
-        renderLeftActions={renderLeftAction}
-        onSwipeableOpen={(direction) => {
-          if (direction === 'left') {
-            deleteById(item.id);
-          }
-        }}
-        overshootLeft={false}
-      >
-        <View style={[styles.row, isActive && styles.rowActive]}>
+    ({ item, drag, isActive }: RenderItemParams<Participant>) => {
+      const faction = factions.find((f) => f.id === item.factionId);
+      const rowBg = faction?.color ?? '#0e1628';
+      const textColor = getReadableTextColor(rowBg);
+      const badgeBg = rgbaFromHexText(textColor, 0.2);
+      const badgeBorder = rgbaFromHexText(textColor, 0.35);
+      return (
+        <Swipeable
+          renderLeftActions={renderLeftAction}
+          onSwipeableOpen={(direction) => {
+            if (direction === 'left') {
+              deleteById(item.id);
+            }
+          }}
+          overshootLeft={false}
+        >
+        <View style={[styles.row, isActive && styles.rowActive, { backgroundColor: rowBg }]}> 
           <Pressable
             accessibilityLabel="Drag handle"
             onLongPress={drag}
             onPressIn={drag}
             style={styles.handle}
           >
-            <Ionicons name="reorder-three" size={18} color="#94A3B8" />
+            <Ionicons name="reorder-three" size={18} color={textColor} />
           </Pressable>
           <View style={styles.nameWrap}>
-            <Text style={styles.name}>{item.name}</Text>
+            <Text style={[styles.name, { color: textColor }]}>{item.name}</Text>
             {typeof item.initiativeModifier === 'number' ? (
-              <Text style={styles.modBadge}>
+              <Text style={[styles.modBadge, { backgroundColor: badgeBg, borderColor: badgeBorder, color: textColor }]}>
                 {item.initiativeModifier >= 0 ? `+${item.initiativeModifier}` : `${item.initiativeModifier}`}
               </Text>
             ) : null}
           </View>
           {typeof item.initiative === 'number' ? (
-            <Text style={styles.initiativeBadge}>{item.initiative}</Text>
+            <Text style={[styles.initiativeBadge, { backgroundColor: badgeBg, borderColor: badgeBorder, color: textColor }]}>
+              {item.initiative}
+            </Text>
           ) : (
             <View style={{ width: 1 }} />
           )}
@@ -176,12 +222,13 @@ export default function InitiativeScreen() {
             onPress={() => setMenuForId(item.id)}
             style={styles.moreBtn}
           >
-            <Ionicons name="ellipsis-vertical" size={18} color="#E5E7EB" />
+            <Ionicons name="ellipsis-vertical" size={18} color={textColor} />
           </Pressable>
         </View>
       </Swipeable>
-    ),
-    [deleteById, renderLeftAction]
+      );
+    },
+    [deleteById, renderLeftAction, factions]
   );
 
   return (
@@ -252,6 +299,19 @@ export default function InitiativeScreen() {
               onSubmitEditing={addParticipant}
               style={[styles.input, { marginTop: 8 }]}
             />
+            <Text style={{ color: '#9CA3AF', marginTop: 10, marginBottom: 4 }}>Faction (one):</Text>
+            <ScrollView horizontal contentContainerStyle={{ gap: 8 }} showsHorizontalScrollIndicator={false}>
+              {factions.map((f) => (
+                <Pressable
+                  key={f.id}
+                  onPress={() => setSelectedFactionId(f.id)}
+                  style={[styles.factionChip, selectedFactionId === f.id && { borderColor: '#E5E7EB' }]}
+                >
+                  <View style={[styles.factionSwatch, { backgroundColor: f.color }]} />
+                  <Text style={styles.factionChipText}>{f.name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
             <View style={styles.modalActions}>
               <Pressable style={styles.secondaryBtn} onPress={() => setModalOpen(false)}>
                 <Text style={styles.secondaryBtnText}>Cancel</Text>
@@ -317,6 +377,19 @@ export default function InitiativeScreen() {
               onSubmitEditing={saveEditParticipant}
               style={[styles.input, { marginTop: 8 }]}
             />
+            <Text style={{ color: '#9CA3AF', marginTop: 10, marginBottom: 4 }}>Faction (one):</Text>
+            <ScrollView horizontal contentContainerStyle={{ gap: 8 }} showsHorizontalScrollIndicator={false}>
+              {factions.map((f) => (
+                <Pressable
+                  key={f.id}
+                  onPress={() => setEditFactionId(f.id)}
+                  style={[styles.factionChip, editFactionId === f.id && { borderColor: '#E5E7EB' }]}
+                >
+                  <View style={[styles.factionSwatch, { backgroundColor: f.color }]} />
+                  <Text style={styles.factionChipText}>{f.name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
             <View style={styles.modalActions}>
               <Pressable style={styles.secondaryBtn} onPress={() => setEditOpen(false)}>
                 <Text style={styles.secondaryBtnText}>Cancel</Text>
@@ -341,6 +414,11 @@ export default function InitiativeScreen() {
             <Pressable style={styles.secondaryBtn} onPress={() => { setConfirmDeleteAllOpen(true); setAppMenuOpen(false); }}>
               <Text style={styles.secondaryBtnText}>Delete All…</Text>
             </Pressable>
+            <Link href="/factions" asChild>
+              <Pressable style={styles.secondaryBtn} onPress={() => setAppMenuOpen(false)}>
+                <Text style={styles.secondaryBtnText}>Manage Factions…</Text>
+              </Pressable>
+            </Link>
             <Pressable style={styles.primaryBtn} onPress={() => { setAppMenuOpen(false); openRollDialog(); }}>
               <Text style={styles.primaryBtnText}>Roll for Initiative…</Text>
             </Pressable>
@@ -535,6 +613,26 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
+  factionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 999,
+    backgroundColor: '#0b1222',
+  },
+  factionSwatch: {
+    width: 12,
+    height: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#0b1222',
+  },
+  factionChipText: { color: '#E5E7EB', fontSize: 14 },
+
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
@@ -602,11 +700,9 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0a1020',
+    backgroundColor: 'transparent',
   },
   moreIcon: { color: '#E5E7EB', fontSize: 18, lineHeight: 18 },
 
