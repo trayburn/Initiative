@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Swipeable } from 'react-native-gesture-handler';
 import DraggableFlatList, { RenderItemParams } from 'react-native-draggable-flatlist';
 import { loadParticipants, saveParticipants, type Participant } from '@/lib/participantsStorage';
 
@@ -7,6 +8,7 @@ export default function InitiativeScreen() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [isModalOpen, setModalOpen] = useState(false);
   const [nameInput, setNameInput] = useState('');
+  const [menuForId, setMenuForId] = useState<string | null>(null);
 
   const data = useMemo(() => participants, [participants]);
 
@@ -30,21 +32,53 @@ export default function InitiativeScreen() {
     setModalOpen(false);
   }, [nameInput]);
 
+  const deleteById = useCallback((id: string) => {
+    setParticipants((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      saveParticipants(next);
+      return next;
+    });
+    if (menuForId === id) setMenuForId(null);
+  }, [menuForId]);
+
+  const renderLeftAction = useCallback(() => (
+    <View style={styles.leftAction}> 
+      <Text style={styles.leftActionText}>Delete</Text>
+    </View>
+  ), []);
+
   const renderItem = useCallback(
     ({ item, drag, isActive }: RenderItemParams<Participant>) => (
-      <Pressable
-        onLongPress={drag}
-        onPressIn={(e) => {
-          // Enable mouse drag on web/desktop via press-in + move
-          drag();
+      <Swipeable
+        renderLeftActions={renderLeftAction}
+        onSwipeableOpen={(direction) => {
+          if (direction === 'left') {
+            deleteById(item.id);
+          }
         }}
-        style={[styles.row, isActive && styles.rowActive]}
+        overshootLeft={false}
       >
-        <View style={styles.handle}><Text style={styles.handleText}>≡</Text></View>
-        <Text style={styles.name}>{item.name}</Text>
-      </Pressable>
+        <View style={[styles.row, isActive && styles.rowActive]}>
+          <Pressable
+            accessibilityLabel="Drag handle"
+            onLongPress={drag}
+            onPressIn={drag}
+            style={styles.handle}
+          >
+            <Text style={styles.handleText}>≡</Text>
+          </Pressable>
+          <Text style={styles.name}>{item.name}</Text>
+          <Pressable
+            accessibilityLabel="More actions"
+            onPress={() => setMenuForId(item.id)}
+            style={styles.moreBtn}
+          >
+            <Text style={styles.moreIcon}>⋯</Text>
+          </Pressable>
+        </View>
+      </Swipeable>
     ),
-    []
+    [deleteById, renderLeftAction]
   );
 
   return (
@@ -102,6 +136,26 @@ export default function InitiativeScreen() {
                 <Text style={styles.primaryBtnText}>Add</Text>
               </Pressable>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Row action menu */}
+      <Modal
+        visible={menuForId !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuForId(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.menuCard}>
+            <Text style={styles.menuTitle}>Actions</Text>
+            <Pressable style={styles.menuItemDanger} onPress={() => menuForId && deleteById(menuForId)}>
+              <Text style={styles.menuItemDangerText}>Delete</Text>
+            </Pressable>
+            <Pressable style={styles.secondaryBtn} onPress={() => setMenuForId(null)}>
+              <Text style={styles.secondaryBtnText}>Cancel</Text>
+            </Pressable>
           </View>
         </View>
       </Modal>
@@ -211,4 +265,51 @@ const styles = StyleSheet.create({
     backgroundColor: '#22c55e',
   },
   primaryBtnText: { color: '#052e16', fontWeight: '700' },
+
+  // Swipe-to-delete left action
+  leftAction: {
+    flex: 1,
+    backgroundColor: '#ef4444',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    marginVertical: 6,
+    marginHorizontal: 12,
+  },
+  leftActionText: { color: '#fff', fontWeight: '700' },
+
+  // Row more actions button
+  moreBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0a1020',
+  },
+  moreIcon: { color: '#E5E7EB', fontSize: 18, lineHeight: 18 },
+
+  // Context menu modal styles
+  menuCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#0b1220',
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#233043',
+    padding: 16,
+    gap: 10,
+  },
+  menuTitle: { color: '#E5E7EB', fontSize: 16, fontWeight: '600' },
+  menuItemDanger: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: '#7f1d1d',
+    borderWidth: 1,
+    borderColor: '#991b1b',
+  },
+  menuItemDangerText: { color: '#fecaca', fontWeight: '700' },
 });
