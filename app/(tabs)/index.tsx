@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View, Keyboard } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import DraggableFlatList, { RenderItemParams } from 'react-native-draggable-flatlist';
 import { loadParticipants, saveParticipants, type Participant } from '@/lib/participantsStorage';
@@ -9,8 +9,18 @@ export default function InitiativeScreen() {
   const [isModalOpen, setModalOpen] = useState(false);
   const [nameInput, setNameInput] = useState('');
   const [menuForId, setMenuForId] = useState<string | null>(null);
+  const [appMenuOpen, setAppMenuOpen] = useState(false);
+  const [confirmDeleteAllOpen, setConfirmDeleteAllOpen] = useState(false);
+  const [rollOpen, setRollOpen] = useState(false);
+  const [rollInputs, setRollInputs] = useState<Record<string, string>>({});
+  const rollRefs = useRef<Array<TextInput | null>>([]);
+  const [rollIndex, setRollIndex] = useState(0);
+  const rollInputRef = useRef<TextInput | null>(null);
+  const [rollFocusIndex, setRollFocusIndex] = useState(0);
 
   const data = useMemo(() => participants, [participants]);
+
+  // Note: we rely on autoFocus + user tap on iOS number pad; no extra focus hacks.
 
   // Load from storage on mount (web)
   useEffect(() => {
@@ -41,6 +51,41 @@ export default function InitiativeScreen() {
     if (menuForId === id) setMenuForId(null);
   }, [menuForId]);
 
+  const openRollDialog = useCallback(() => {
+    // seed inputs from existing initiatives or 1
+    const seed: Record<string, string> = {};
+    for (const p of participants) {
+      seed[p.id] = (p.initiative != null ? p.initiative : 1).toString();
+    }
+    setRollInputs(seed);
+    setRollFocusIndex(0);
+    setRollIndex(0);
+    setRollOpen(true);
+  }, [participants]);
+
+  const submitRollInitiative = useCallback(() => {
+    const next = participants.map((p) => {
+      const val = parseInt((rollInputs[p.id] ?? '').trim(), 10);
+      const initiative = Number.isFinite(val) ? val : 1;
+      return { ...p, initiative } as Participant;
+    });
+    next.sort((a, b) => (b.initiative ?? 0) - (a.initiative ?? 0));
+    setParticipants(next);
+    saveParticipants(next);
+    // Dismiss keyboard and blur to avoid mobile viewport staying zoomed
+    try { Keyboard.dismiss(); } catch {}
+    rollRefs.current.forEach((r) => r?.blur?.());
+    setRollOpen(false);
+    setAppMenuOpen(false);
+  }, [participants, rollInputs]);
+
+  const deleteAll = useCallback(() => {
+    setParticipants([]);
+    saveParticipants([]);
+    setConfirmDeleteAllOpen(false);
+    setAppMenuOpen(false);
+  }, []);
+
   const renderLeftAction = useCallback(() => (
     <View style={styles.leftAction}> 
       <Text style={styles.leftActionText}>Delete</Text>
@@ -68,6 +113,11 @@ export default function InitiativeScreen() {
             <Text style={styles.handleText}>≡</Text>
           </Pressable>
           <Text style={styles.name}>{item.name}</Text>
+          {typeof item.initiative === 'number' ? (
+            <Text style={styles.initiativeBadge}>{item.initiative}</Text>
+          ) : (
+            <View style={{ width: 1 }} />
+          )}
           <Pressable
             accessibilityLabel="More actions"
             onPress={() => setMenuForId(item.id)}
@@ -85,14 +135,24 @@ export default function InitiativeScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Initiative</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Add participant"
-          onPress={() => setModalOpen(true)}
-          style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
-        >
-          <Text style={styles.icon}>+</Text>
-        </Pressable>
+        <View style={styles.headerRight}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Application actions"
+            onPress={() => setAppMenuOpen(true)}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
+          >
+            <Text style={styles.icon}>⋯</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add participant"
+            onPress={() => setModalOpen(true)}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
+          >
+            <Text style={styles.icon}>+</Text>
+          </Pressable>
+        </View>
       </View>
 
       {data.length === 0 ? (
@@ -159,6 +219,120 @@ export default function InitiativeScreen() {
           </View>
         </View>
       </Modal>
+      {/* App actions menu */}
+      <Modal
+        visible={appMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAppMenuOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.menuCard}>
+            <Text style={styles.menuTitle}>App actions</Text>
+            <Pressable style={styles.secondaryBtn} onPress={() => { setConfirmDeleteAllOpen(true); setAppMenuOpen(false); }}>
+              <Text style={styles.secondaryBtnText}>Delete All…</Text>
+            </Pressable>
+            <Pressable style={styles.primaryBtn} onPress={() => { setAppMenuOpen(false); openRollDialog(); }}>
+              <Text style={styles.primaryBtnText}>Roll for Initiative…</Text>
+            </Pressable>
+            <Pressable style={styles.secondaryBtn} onPress={() => setAppMenuOpen(false)}>
+              <Text style={styles.secondaryBtnText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Confirm delete all */}
+      <Modal
+        visible={confirmDeleteAllOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setConfirmDeleteAllOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.menuCard}>
+            <Text style={styles.menuTitle}>Delete all participants?</Text>
+            <Text style={{ color: '#9CA3AF', marginBottom: 8 }}>This cannot be undone.</Text>
+            <View style={{ flexDirection: 'row', gap: 12, justifyContent: 'flex-end' }}>
+              <Pressable style={styles.secondaryBtn} onPress={() => setConfirmDeleteAllOpen(false)}>
+                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable style={styles.menuItemDanger} onPress={deleteAll}>
+                <Text style={styles.menuItemDangerText}>Delete All</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Roll for Initiative modal */}
+      <Modal
+        visible={rollOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { try { Keyboard.dismiss(); } catch {}; setRollOpen(false); }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.menuCard}>
+            <Text style={styles.menuTitle}>
+              {`Roll for Initiative (${Math.min(rollIndex + 1, participants.length)}/${participants.length})`}
+            </Text>
+            {participants[rollIndex] && (
+              <View style={{ gap: 10 }}>
+                <Text style={{ color: '#9CA3AF' }}>{participants[rollIndex].name}</Text>
+                <TextInput
+                  ref={(el) => { rollInputRef.current = el; }}
+                  value={rollInputs[participants[rollIndex].id] ?? ''}
+                  onChangeText={(t) => setRollInputs((prev) => ({ ...prev, [participants[rollIndex].id]: t }))}
+                  placeholder="1"
+                  placeholderTextColor="#6B7280"
+                  keyboardType="number-pad"
+                  inputMode="numeric"
+                  returnKeyType={rollIndex === participants.length - 1 ? 'done' : 'next'}
+                  blurOnSubmit={rollIndex === participants.length - 1}
+                  onFocus={() => setRollFocusIndex(rollIndex)}
+                  onLayout={() => { /* no-op */ }}
+                  onSubmitEditing={() => {
+                    if (rollIndex < participants.length - 1) {
+                      setRollIndex((i) => {
+                        const ni = Math.min(participants.length - 1, i + 1);
+                        // rely on autoFocus when index changes
+                        return ni;
+                      });
+                    } else {
+                      submitRollInitiative();
+                    }
+                  }}
+                  selectTextOnFocus
+                  autoFocus
+                  style={styles.input}
+                />
+            </View>
+            )}
+            <View style={styles.modalActions}>
+              <Pressable style={styles.secondaryBtn} onPress={() => { try { Keyboard.dismiss(); } catch {}; setRollOpen(false); }}>
+                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={styles.primaryBtn}
+                onPress={() => {
+                  if (rollIndex < participants.length - 1) {
+                    setRollIndex((i) => {
+                      const ni = Math.min(participants.length - 1, i + 1);
+                      // rely on autoFocus when index changes
+                      return ni;
+                    });
+                  } else {
+                    submitRollInitiative();
+                  }
+                }}
+              >
+                <Text style={styles.primaryBtnText}>{rollIndex === participants.length - 1 ? 'Apply' : 'Next'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -175,6 +349,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   title: { color: '#E5E7EB', fontSize: 18, fontWeight: '600' },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   iconButton: {
     width: 36,
     height: 36,
@@ -216,6 +391,21 @@ const styles = StyleSheet.create({
   },
   handleText: { color: '#94A3B8', fontSize: 16 },
   name: { color: '#E5E7EB', fontSize: 16, flex: 1 },
+  initiativeBadge: {
+    minWidth: 28,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#1f2937',
+    borderWidth: 1,
+    borderColor: '#334155',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 4,
+    color: '#E5E7EB',
+    textAlign: 'center',
+    overflow: 'hidden',
+  },
 
   modalBackdrop: {
     flex: 1,
@@ -240,6 +430,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
+    fontSize: 16,
     color: '#E5E7EB',
     backgroundColor: '#0a1020',
   },
