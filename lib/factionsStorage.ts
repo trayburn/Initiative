@@ -37,7 +37,10 @@ export function loadFactions(): Faction[] {
         typeof f.color === 'string' && /^#([0-9a-fA-F]{6})$/.test(f.color)
       );
     });
-    return cleaned.length > 0 ? cleaned : DEFAULTS;
+    // Ensure the PC faction always exists
+    const hasPc = cleaned.some((f) => f.id === 'pc');
+    const ensured = hasPc ? cleaned : [DEFAULTS[0], ...cleaned];
+    return ensured.length > 0 ? ensured : DEFAULTS;
   } catch {
     return DEFAULTS;
   }

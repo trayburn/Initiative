@@ -28,6 +28,10 @@ export default function FactionsScreen() {
   }, []);
 
   const deleteFaction = useCallback((id: string) => {
+    if (id === 'pc') {
+      Alert.alert('Protected Faction', 'The PC faction cannot be deleted.');
+      return;
+    }
     setFactions((prev) => {
       const next = prev.filter((f) => f.id !== id);
       saveFactions(next);
@@ -45,6 +49,10 @@ export default function FactionsScreen() {
 
   const renderItem = useCallback(({ item }: { item: Faction }) => {
     const onDelete = () => {
+      if (item.id === 'pc') {
+        Alert.alert('Protected Faction', 'The PC faction cannot be deleted.');
+        return;
+      }
       Alert.alert('Delete Faction', `Delete "${item.name}"?`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => deleteFaction(item.id) },
@@ -73,7 +81,12 @@ export default function FactionsScreen() {
             />
           ) : null}
         </View>
-        <Pressable accessibilityLabel="Delete faction" onPress={onDelete} style={styles.iconBtn}>
+        <Pressable
+          accessibilityLabel="Delete faction"
+          onPress={onDelete}
+          disabled={item.id === 'pc'}
+          style={[styles.iconBtn, item.id === 'pc' && { opacity: 0.4 }]}
+        >
           <Ionicons name="trash" size={18} color="#ef4444" />
         </Pressable>
       </View>

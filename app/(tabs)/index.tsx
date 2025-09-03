@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Random from 'expo-random';
 import { Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View, Keyboard, ScrollView } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import DraggableFlatList, { RenderItemParams } from 'react-native-draggable-flatlist';
@@ -29,6 +30,46 @@ function rgbaFromHexText(textHex: string, alpha: number): string {
   return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
 }
 
+// Cryptographically-strong uniform integer in [min, max], using Web Crypto when available
+function secureRandomInt(min: number, max: number): number {
+  const lo = Math.ceil(min);
+  const hi = Math.floor(max);
+  if (!(hi >= lo)) return lo;
+  const range = hi - lo + 1;
+  try {
+    // Prefer expo-random when available (native + web)
+    const maxUint = 0xffffffff;
+    const buckets = Math.floor(maxUint / range) * range; // largest multiple of range <= maxUint
+    while (true) {
+      const bytes = Random.getRandomBytes(4);
+      const dv = new DataView(bytes.buffer);
+      const x = dv.getUint32(0, false); // big-endian unsigned 32-bit
+      if (x < buckets) {
+        return lo + (x % range);
+      }
+    }
+  } catch {}
+  try {
+    // @ts-ignore: window may not exist in native runtime
+    const cryptoObj = typeof window !== 'undefined' && (window.crypto || (window as any).msCrypto);
+    if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+      const maxUint = 0xffffffff;
+      const buckets = Math.floor(maxUint / range) * range; // largest multiple of range <= maxUint
+      let x = 0;
+      const arr = new Uint32Array(1);
+      do {
+        cryptoObj.getRandomValues(arr);
+        x = arr[0];
+      } while (x >= buckets);
+      return lo + (x % range);
+    }
+  } catch {
+    // ignore
+  }
+  // Fallback (not crypto-strong)
+  return lo + Math.floor(Math.random() * range);
+}
+
 export default function InitiativeScreen() {
   const router = useRouter();
   const [participants, setParticipants] = useState<Participant[]>([]);
@@ -51,6 +92,10 @@ export default function InitiativeScreen() {
   const [rollIndex, setRollIndex] = useState(0);
   const rollInputRef = useRef<TextInput | null>(null);
   const [rollFocusIndex, setRollFocusIndex] = useState(0);
+
+  // Derived: list of PCs and current PC record
+  const pcList = useMemo(() => participants.filter((p) => p.factionId === 'pc'), [participants]);
+  const currentPc = pcList[rollIndex];
 
   const data = useMemo(() => participants, [participants]);
 
@@ -129,9 +174,29 @@ export default function InitiativeScreen() {
   }, [menuForId]);
 
   const openRollDialog = useCallback(() => {
-    // seed inputs from existing initiatives or 1
+    // Only prompt for PCs; auto-roll others
+    const pcs = participants.filter((p) => p.factionId === 'pc');
+    if (pcs.length === 0) {
+      // No PCs to prompt for: apply auto-rolls immediately
+      const next = participants.map((p) => {
+        const mod = p.initiativeModifier ?? 0;
+        // Use cryptographically strong d20 when possible
+        const roll = secureRandomInt(1, 20);
+        return { ...p, initiative: roll + mod } as Participant;
+      });
+      next.sort((a, b) => {
+        if ((b.initiative ?? 0) !== (a.initiative ?? 0)) return (b.initiative ?? 0) - (a.initiative ?? 0);
+        const am = a.initiativeModifier ?? 0;
+        const bm = b.initiativeModifier ?? 0;
+        return bm - am;
+      });
+      setParticipants(next);
+      saveParticipants(next);
+      setAppMenuOpen(false);
+      return;
+    }
     const seed: Record<string, string> = {};
-    for (const p of participants) {
+    for (const p of pcs) {
       seed[p.id] = '1';
     }
     setRollInputs(seed);
@@ -141,19 +206,24 @@ export default function InitiativeScreen() {
   }, [participants]);
 
   const submitRollInitiative = useCallback(() => {
-    const computed = participants.map((p) => {
-      const rollVal = parseInt((rollInputs[p.id] ?? '').trim(), 10);
-      const roll = Number.isFinite(rollVal) ? rollVal : 1;
+    const pcIds = new Set(participants.filter((p) => p.factionId === 'pc').map((p) => p.id));
+    const next = participants.map((p) => {
       const mod = p.initiativeModifier ?? 0;
-      // Persist only the raw roll on the participant
-      return { p: { ...p, initiative: roll } as Participant, roll, mod };
+      if (pcIds.has(p.id)) {
+        const rollVal = parseInt((rollInputs[p.id] ?? '').trim(), 10);
+        const roll = Number.isFinite(rollVal) ? rollVal : 1; // PCs: allow any integer value
+        return { ...p, initiative: roll } as Participant; // PCs: do NOT add modifier
+      } else {
+        const roll = secureRandomInt(1, 20); // Non-PCs: true d20
+        return { ...p, initiative: roll + mod } as Participant;
+      }
     });
-    computed.sort((a, b) => {
-      if (b.roll !== a.roll) return b.roll - a.roll; // higher roll first
-      if (b.mod !== a.mod) return b.mod - a.mod;     // tie-breaker: higher modifier first
-      return 0;
+    next.sort((a, b) => {
+      if ((b.initiative ?? 0) !== (a.initiative ?? 0)) return (b.initiative ?? 0) - (a.initiative ?? 0);
+      const am = a.initiativeModifier ?? 0;
+      const bm = b.initiativeModifier ?? 0;
+      return bm - am;
     });
-    const next = computed.map((c) => c.p);
     setParticipants(next);
     saveParticipants(next);
     // Dismiss keyboard and blur to avoid mobile viewport staying zoomed
@@ -462,34 +532,35 @@ export default function InitiativeScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.menuCard}>
             <Text style={styles.menuTitle}>
-              {`Roll for Initiative (${Math.min(rollIndex + 1, participants.length)}/${participants.length})`}
+              {`Roll for Initiative (${pcList.length === 0 ? 0 : Math.min(rollIndex + 1, pcList.length)}/${pcList.length})`}
             </Text>
-            {participants[rollIndex] && (
+            {currentPc ? (
               <View style={{ gap: 10 }}>
                 <Text style={{ color: '#9CA3AF' }}>
                   {(() => {
-                    const p = participants[rollIndex];
+                    const p = currentPc;
                     const mod = p.initiativeModifier ?? 0;
                     const modTxt = mod ? ` (${mod > 0 ? '+' : ''}${mod})` : '';
                     return `${p.name}${modTxt}`;
                   })()}
                 </Text>
                 <TextInput
+                  key={currentPc.id}
                   ref={(el) => { rollInputRef.current = el; }}
-                  value={rollInputs[participants[rollIndex].id] ?? ''}
-                  onChangeText={(t) => setRollInputs((prev) => ({ ...prev, [participants[rollIndex].id]: t }))}
+                  value={rollInputs[currentPc.id] ?? ''}
+                  onChangeText={(t) => setRollInputs((prev) => ({ ...prev, [currentPc.id]: t }))}
                   placeholder="1"
                   placeholderTextColor="#6B7280"
                   keyboardType="number-pad"
                   inputMode="numeric"
-                  returnKeyType={rollIndex === participants.length - 1 ? 'done' : 'next'}
-                  blurOnSubmit={rollIndex === participants.length - 1}
+                  returnKeyType={rollIndex === pcList.length - 1 ? 'done' : 'next'}
+                  blurOnSubmit={rollIndex === pcList.length - 1}
                   onFocus={() => setRollFocusIndex(rollIndex)}
                   onLayout={() => { /* no-op */ }}
                   onSubmitEditing={() => {
-                    if (rollIndex < participants.length - 1) {
+                    if (rollIndex < pcList.length - 1) {
                       setRollIndex((i) => {
-                        const ni = Math.min(participants.length - 1, i + 1);
+                        const ni = Math.min(pcList.length - 1, i + 1);
                         // rely on autoFocus when index changes
                         return ni;
                       });
@@ -502,7 +573,7 @@ export default function InitiativeScreen() {
                   style={styles.input}
                 />
             </View>
-            )}
+              ) : null}
             <View style={styles.modalActions}>
               <Pressable style={styles.secondaryBtn} onPress={() => { try { Keyboard.dismiss(); } catch {}; setRollOpen(false); }}>
                 <Text style={styles.secondaryBtnText}>Cancel</Text>
@@ -510,9 +581,9 @@ export default function InitiativeScreen() {
               <Pressable
                 style={styles.primaryBtn}
                 onPress={() => {
-                  if (rollIndex < participants.length - 1) {
+                  if (rollIndex < pcList.length - 1) {
                     setRollIndex((i) => {
-                      const ni = Math.min(participants.length - 1, i + 1);
+                      const ni = Math.min(pcList.length - 1, i + 1);
                       // rely on autoFocus when index changes
                       return ni;
                     });
@@ -521,7 +592,7 @@ export default function InitiativeScreen() {
                   }
                 }}
               >
-                <Text style={styles.primaryBtnText}>{rollIndex === participants.length - 1 ? 'Apply' : 'Next'}</Text>
+                <Text style={styles.primaryBtnText}>{rollIndex === pcList.length - 1 ? 'Apply' : 'Next'}</Text>
               </Pressable>
             </View>
           </View>
