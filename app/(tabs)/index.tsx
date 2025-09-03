@@ -3,6 +3,7 @@ import { Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View, Keyb
 import { Swipeable } from 'react-native-gesture-handler';
 import DraggableFlatList, { RenderItemParams } from 'react-native-draggable-flatlist';
 import { loadParticipants, saveParticipants, type Participant } from '@/lib/participantsStorage';
+import { Ionicons } from '@expo/vector-icons';
 
 export default function InitiativeScreen() {
   const [participants, setParticipants] = useState<Participant[]>([]);
@@ -110,7 +111,7 @@ export default function InitiativeScreen() {
             onPressIn={drag}
             style={styles.handle}
           >
-            <Text style={styles.handleText}>≡</Text>
+            <Ionicons name="reorder-three" size={18} color="#94A3B8" />
           </Pressable>
           <Text style={styles.name}>{item.name}</Text>
           {typeof item.initiative === 'number' ? (
@@ -123,7 +124,7 @@ export default function InitiativeScreen() {
             onPress={() => setMenuForId(item.id)}
             style={styles.moreBtn}
           >
-            <Text style={styles.moreIcon}>⋯</Text>
+            <Ionicons name="ellipsis-vertical" size={18} color="#E5E7EB" />
           </Pressable>
         </View>
       </Swipeable>
@@ -142,7 +143,7 @@ export default function InitiativeScreen() {
             onPress={() => setAppMenuOpen(true)}
             style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
           >
-            <Text style={styles.icon}>⋯</Text>
+            <Ionicons name="ellipsis-horizontal" size={20} color="#E5E7EB" />
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -150,7 +151,7 @@ export default function InitiativeScreen() {
             onPress={() => setModalOpen(true)}
             style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
           >
-            <Text style={styles.icon}>+</Text>
+            <Ionicons name="add" size={22} color="#E5E7EB" />
           </Pressable>
         </View>
       </View>
@@ -384,7 +385,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 6,
-    borderWidth: 1,
+    borderWidth: 0,
     borderColor: '#334155',
     alignItems: 'center',
     justifyContent: 'center',
