@@ -34,7 +34,7 @@ jobs:
         env:
           CI: true
         run: |
-          npx expo export --platform web --output-dir dist --base-url /Initiative/
+          npx expo export --platform web --output-dir dist
           # Ensure GitHub Pages doesn't run Jekyll
           touch dist/.nojekyll
           # Ensure SPA routing works on refresh by serving index.html for unknown paths
