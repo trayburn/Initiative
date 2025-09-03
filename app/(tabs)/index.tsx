@@ -9,9 +9,14 @@ export default function InitiativeScreen() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [isModalOpen, setModalOpen] = useState(false);
   const [nameInput, setNameInput] = useState('');
+  const [initiativeInput, setInitiativeInput] = useState(''); // stores Initiative Modifier when adding
   const [menuForId, setMenuForId] = useState<string | null>(null);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [confirmDeleteAllOpen, setConfirmDeleteAllOpen] = useState(false);
+  const [isEditOpen, setEditOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editInitiative, setEditInitiative] = useState('');
   const [rollOpen, setRollOpen] = useState(false);
   const [rollInputs, setRollInputs] = useState<Record<string, string>>({});
   const rollRefs = useRef<Array<TextInput | null>>([]);
@@ -34,14 +39,47 @@ export default function InitiativeScreen() {
   const addParticipant = useCallback(() => {
     const name = nameInput.trim();
     if (!name) return;
+    const parsed = parseInt(initiativeInput.trim(), 10);
+    const hasValue = Number.isFinite(parsed);
     setParticipants((prev) => {
-      const next = [{ id: Math.random().toString(36).slice(2), name }, ...prev];
+      const next = [
+        { id: Math.random().toString(36).slice(2), name, initiativeModifier: hasValue ? parsed : undefined },
+        ...prev,
+      ];
       saveParticipants(next);
       return next;
     });
     setNameInput('');
+    setInitiativeInput('');
     setModalOpen(false);
-  }, [nameInput]);
+  }, [nameInput, initiativeInput]);
+
+  const openEditParticipant = useCallback((id: string) => {
+    const p = participants.find((x) => x.id === id);
+    if (!p) return;
+    setEditId(id);
+    setEditName(p.name);
+    setEditInitiative(p.initiativeModifier != null ? String(p.initiativeModifier) : '');
+    setMenuForId(null);
+    setEditOpen(true);
+  }, [participants]);
+
+  const saveEditParticipant = useCallback(() => {
+    if (!editId) return;
+    const name = editName.trim();
+    if (!name) return;
+    const parsed = parseInt(editInitiative.trim(), 10);
+    const hasValue = Number.isFinite(parsed);
+    setParticipants((prev) => {
+      const next = prev.map((p) =>
+        p.id === editId ? { ...p, name, initiativeModifier: hasValue ? parsed : undefined } : p
+      );
+      saveParticipants(next);
+      return next;
+    });
+    setEditOpen(false);
+    setEditId(null);
+  }, [editId, editName, editInitiative]);
 
   const deleteById = useCallback((id: string) => {
     setParticipants((prev) => {
@@ -56,7 +94,7 @@ export default function InitiativeScreen() {
     // seed inputs from existing initiatives or 1
     const seed: Record<string, string> = {};
     for (const p of participants) {
-      seed[p.id] = (p.initiative != null ? p.initiative : 1).toString();
+      seed[p.id] = '1';
     }
     setRollInputs(seed);
     setRollFocusIndex(0);
@@ -65,12 +103,19 @@ export default function InitiativeScreen() {
   }, [participants]);
 
   const submitRollInitiative = useCallback(() => {
-    const next = participants.map((p) => {
-      const val = parseInt((rollInputs[p.id] ?? '').trim(), 10);
-      const initiative = Number.isFinite(val) ? val : 1;
-      return { ...p, initiative } as Participant;
+    const computed = participants.map((p) => {
+      const rollVal = parseInt((rollInputs[p.id] ?? '').trim(), 10);
+      const roll = Number.isFinite(rollVal) ? rollVal : 1;
+      const mod = p.initiativeModifier ?? 0;
+      // Persist only the raw roll on the participant
+      return { p: { ...p, initiative: roll } as Participant, roll, mod };
     });
-    next.sort((a, b) => (b.initiative ?? 0) - (a.initiative ?? 0));
+    computed.sort((a, b) => {
+      if (b.roll !== a.roll) return b.roll - a.roll; // higher roll first
+      if (b.mod !== a.mod) return b.mod - a.mod;     // tie-breaker: higher modifier first
+      return 0;
+    });
+    const next = computed.map((c) => c.p);
     setParticipants(next);
     saveParticipants(next);
     // Dismiss keyboard and blur to avoid mobile viewport staying zoomed
@@ -113,7 +158,14 @@ export default function InitiativeScreen() {
           >
             <Ionicons name="reorder-three" size={18} color="#94A3B8" />
           </Pressable>
-          <Text style={styles.name}>{item.name}</Text>
+          <View style={styles.nameWrap}>
+            <Text style={styles.name}>{item.name}</Text>
+            {typeof item.initiativeModifier === 'number' ? (
+              <Text style={styles.modBadge}>
+                {item.initiativeModifier >= 0 ? `+${item.initiativeModifier}` : `${item.initiativeModifier}`}
+              </Text>
+            ) : null}
+          </View>
           {typeof item.initiative === 'number' ? (
             <Text style={styles.initiativeBadge}>{item.initiative}</Text>
           ) : (
@@ -189,6 +241,17 @@ export default function InitiativeScreen() {
               onSubmitEditing={addParticipant}
               style={styles.input}
             />
+            <TextInput
+              value={initiativeInput}
+              onChangeText={setInitiativeInput}
+              placeholder="Initiative Modifier (optional)"
+              placeholderTextColor="#9CA3AF"
+              keyboardType="number-pad"
+              inputMode="numeric"
+              returnKeyType="done"
+              onSubmitEditing={addParticipant}
+              style={[styles.input, { marginTop: 8 }]}
+            />
             <View style={styles.modalActions}>
               <Pressable style={styles.secondaryBtn} onPress={() => setModalOpen(false)}>
                 <Text style={styles.secondaryBtnText}>Cancel</Text>
@@ -211,12 +274,57 @@ export default function InitiativeScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.menuCard}>
             <Text style={styles.menuTitle}>Actions</Text>
+            <Pressable style={styles.secondaryBtn} onPress={() => { if (menuForId) { openEditParticipant(menuForId); } }}>
+              <Text style={styles.secondaryBtnText}>Edit Participant…</Text>
+            </Pressable>
             <Pressable style={styles.menuItemDanger} onPress={() => menuForId && deleteById(menuForId)}>
               <Text style={styles.menuItemDangerText}>Delete</Text>
             </Pressable>
             <Pressable style={styles.secondaryBtn} onPress={() => setMenuForId(null)}>
               <Text style={styles.secondaryBtnText}>Cancel</Text>
             </Pressable>
+          </View>
+        </View>
+      </Modal>
+      {/* Edit participant */}
+      <Modal
+        visible={isEditOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Edit participant</Text>
+            <TextInput
+              value={editName}
+              onChangeText={setEditName}
+              placeholder="Name"
+              placeholderTextColor="#9CA3AF"
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={saveEditParticipant}
+              style={styles.input}
+            />
+            <TextInput
+              value={editInitiative}
+              onChangeText={setEditInitiative}
+              placeholder="Initiative Modifier (optional)"
+              placeholderTextColor="#9CA3AF"
+              keyboardType="number-pad"
+              inputMode="numeric"
+              returnKeyType="done"
+              onSubmitEditing={saveEditParticipant}
+              style={[styles.input, { marginTop: 8 }]}
+            />
+            <View style={styles.modalActions}>
+              <Pressable style={styles.secondaryBtn} onPress={() => setEditOpen(false)}>
+                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable style={styles.primaryBtn} onPress={saveEditParticipant}>
+                <Text style={styles.primaryBtnText}>Save</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -280,7 +388,14 @@ export default function InitiativeScreen() {
             </Text>
             {participants[rollIndex] && (
               <View style={{ gap: 10 }}>
-                <Text style={{ color: '#9CA3AF' }}>{participants[rollIndex].name}</Text>
+                <Text style={{ color: '#9CA3AF' }}>
+                  {(() => {
+                    const p = participants[rollIndex];
+                    const mod = p.initiativeModifier ?? 0;
+                    const modTxt = mod ? ` (${mod > 0 ? '+' : ''}${mod})` : '';
+                    return `${p.name}${modTxt}`;
+                  })()}
+                </Text>
                 <TextInput
                   ref={(el) => { rollInputRef.current = el; }}
                   value={rollInputs[participants[rollIndex].id] ?? ''}
@@ -391,7 +506,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   handleText: { color: '#94A3B8', fontSize: 16 },
-  name: { color: '#E5E7EB', fontSize: 16, flex: 1 },
+  nameWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  name: { color: '#E5E7EB', fontSize: 16 },
   initiativeBadge: {
     minWidth: 28,
     paddingHorizontal: 8,
@@ -406,6 +522,17 @@ const styles = StyleSheet.create({
     color: '#E5E7EB',
     textAlign: 'center',
     overflow: 'hidden',
+  },
+  modBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: '#0a1020',
+    borderWidth: 1,
+    borderColor: '#334155',
+    color: '#9CA3AF',
+    marginRight: 6,
+    textAlign: 'center',
   },
 
   modalBackdrop: {

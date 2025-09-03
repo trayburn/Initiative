@@ -1,4 +1,4 @@
-export type Participant = { id: string; name: string; initiative?: number };
+export type Participant = { id: string; name: string; initiative?: number; initiativeModifier?: number };
 
 const STORAGE_KEY = 'initiative.participants';
 
@@ -20,8 +20,11 @@ export function loadParticipants(): Participant[] {
     return parsed.filter((p): p is Participant => {
       const base = !!p && typeof p.id === 'string' && typeof p.name === 'string';
       if (!base) return false;
-      if (p.initiative == null) return true;
-      return typeof p.initiative === 'number' && Number.isFinite(p.initiative);
+      const okInitiative =
+        p.initiative == null || (typeof p.initiative === 'number' && Number.isFinite(p.initiative));
+      const okModifier =
+        p.initiativeModifier == null || (typeof p.initiativeModifier === 'number' && Number.isFinite(p.initiativeModifier));
+      return okInitiative && okModifier;
     });
   } catch {
     return [];
