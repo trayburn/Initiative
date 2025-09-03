@@ -1,8 +1,7 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, SafeAreaView, StyleSheet, Text, TextInput, View } from 'react-native';
 import DraggableFlatList, { RenderItemParams } from 'react-native-draggable-flatlist';
-
-type Participant = { id: string; name: string };
+import { loadParticipants, saveParticipants, type Participant } from '@/lib/participantsStorage';
 
 export default function InitiativeScreen() {
   const [participants, setParticipants] = useState<Participant[]>([]);
@@ -11,10 +10,22 @@ export default function InitiativeScreen() {
 
   const data = useMemo(() => participants, [participants]);
 
+  // Load from storage on mount (web)
+  useEffect(() => {
+    const stored = loadParticipants();
+    if (stored.length > 0) {
+      setParticipants(stored);
+    }
+  }, []);
+
   const addParticipant = useCallback(() => {
     const name = nameInput.trim();
     if (!name) return;
-    setParticipants((prev) => [{ id: Math.random().toString(36).slice(2), name }, ...prev]);
+    setParticipants((prev) => {
+      const next = [{ id: Math.random().toString(36).slice(2), name }, ...prev];
+      saveParticipants(next);
+      return next;
+    });
     setNameInput('');
     setModalOpen(false);
   }, [nameInput]);
@@ -59,7 +70,11 @@ export default function InitiativeScreen() {
           containerStyle={styles.list}
           data={data}
           keyExtractor={(item: Participant) => item.id}
-          onDragEnd={({ data }) => setParticipants(data as Participant[])}
+          onDragEnd={({ data }) => {
+            const next = data as Participant[];
+            setParticipants(next);
+            saveParticipants(next);
+          }}
           renderItem={renderItem}
           activationDistance={6}
         />
